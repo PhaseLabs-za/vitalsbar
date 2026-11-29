@@ -1,0 +1,8 @@
+{
+  "pollSeconds": 300,
+  "warnBelowUSD": 10,
+  "dangerBelowUSD": 3,
+  "providers": [
+    { "name": "openrouter", "apiKey": "sk-or-v1-PASTE-YOUR-KEY" }
+  ]
+}

@@ -1,0 +1,11 @@
+project_id = "vitalsbar"
+inherit = ["studio"]
+
+[brief]
+max_tokens = 3500
+decision_budget = 1500
+ripwire_budget = 2000
+
+[ripwire]
+binary = "ripwire"
+exclude = ["dist", "node_modules", ".venv", "migrations"]
