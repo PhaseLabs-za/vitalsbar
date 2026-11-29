@@ -282,7 +282,7 @@ func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void
         switch meResult {
         case .success(let reading): done(.ok(reading))
         case .failure(let why) where isAccountToken:
-            done(.failed("railway: \(why.msg)"))     // account token: no fallback makes sense
+            if case .msg(let m) = why { done(.failed("railway: \(m)")) }
         case .failure:
             // unknown prefix: me failed — fall back to the workspace flow
             railwayDiscoverWorkspaceId(cfg.apiToken) { r in
