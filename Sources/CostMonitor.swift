@@ -262,7 +262,8 @@ func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void
         railwayDiscoverWorkspaceId(cfg.apiToken) { r in
             switch r {
             case .success(let id): finish(id)
-            case .failure(let e): done(.failed("railway: \(e.msg)"))
+            case .failure(let e):
+                if case .msg(let m) = e { done(.failed("railway: \(m)")) }
             }
         }
     }
