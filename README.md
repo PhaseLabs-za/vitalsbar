@@ -26,7 +26,7 @@ the same language: monospaced, box-drawn, and honest about what it knows.
  │  status sheet + sweeper      │  │  sparklines + session rx/tx │  │  balance sheet  │
  └──────────────────────────────┘  └─────────────────────────────┘  └─────────────────┘
  ┌ power ───────────────────────┐  ┌ memory ────────────────────────┐
- │ [▮▮▮▮▮▮▯▯▯▯] 75% charging_  │  │ ▥ [█████░░░░] 8.6G ▏Δ5.4G_     │
+ │ [▮▮▮▮▮▮▯▯▯▯] 75% charging_   │  │ ▥ [█████░░░░] 8.6G ▏Δ5.4G_     │
  │  IOKit charge + time-remain  │  │  host_statistics64 + swap      │
  └──────────────────────────────┘  └────────────────────────────────┘
 
