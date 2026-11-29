@@ -173,24 +173,58 @@ func fetchAWS(_ cfg: AWSCostConfig, done: @escaping (CostResult) -> Void) {
 }
 
 // MARK: - Railway
+//
+// Token-type reality (verified live 2026-11-29): WORKSPACE tokens
+// (rlwy_wksp_…) are rejected on the account-scoped `me` root with
+// "Not Authorized" — but CAN read `projects` (self-discovery of
+// workspaceId) and `workspace(workspaceId:)`. So the fetch is two-stage:
+//   1) explicit cfg.workspaceId if provided, else discover via projects
+//   2) workspace { customer { currentUsage billingPeriod } }
+// ACCOUNT tokens work via the old me{workspaces{…}} path; we prefer the
+// two-stage shape since it works for both token types (me is skipped —
+// workspace root requires an id for workspace tokens and behaves
+// identically for account tokens given an id).
 
-func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void) {
-    // Path verified by introspection: Customer.currentUsage = MTD spend (USD),
-    // billingPeriod bounds the cycle. Tokens are per-workspace; first
-    // workspace is the right one for team tokens.
-    let ws = cfg.workspaceId.map { "(id: \"\($0)\") " } ?? ""
+enum CostError: Error { case msg(String) }
+
+func railwayDiscoverWorkspaceId(_ token: String, done: @escaping (Result<String, CostError>) -> Void) {
+    let query = "query { projects(first: 10) { edges { node { id workspaceId } } } }"
+    var req = URLRequest(url: URL(string: "https://backboard.railway.app/graphql/v2")!)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 20
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query])
+
+    URLSession.shared.dataTask(with: req) { data, resp, err in
+        guard err == nil, let data else { done(.failure(.msg(err?.localizedDescription ?? "empty"))); return }
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let errs = obj?["errors"] as? [[String: Any]],
+           let m = errs.first?["message"] as? String { done(.failure(.msg(m))); return }
+        guard let d = obj?["data"] as? [String: Any],
+              let conn = d["projects"] as? [String: Any],
+              let edges = conn["edges"] as? [[String: Any]],
+              let first = edges.first?["node"] as? [String: Any],
+              let wsid = first["workspaceId"] as? String else {
+            done(.failure(.msg("railway: no projects to discover workspace"))); return
+        }
+        done(.success(wsid))
+    }.resume()
+}
+
+func railwayFetchCost(_ token: String, workspaceId: String, done: @escaping (CostResult) -> Void) {
     let query = """
-    query { me { workspaces \(ws){
+    query { workspace(workspaceId: "\(workspaceId)") {
       id name
-      customer { currentUsage billingPeriod { start end } }
-    } } }
+      customer { currentUsage billingPeriod { start end } creditBalance }
+    } }
     """.replacingOccurrences(of: "\n", with: " ")
 
     var req = URLRequest(url: URL(string: "https://backboard.railway.app/graphql/v2")!)
     req.httpMethod = "POST"
     req.timeoutInterval = 20
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.setValue("Bearer \(cfg.apiToken)", forHTTPHeaderField: "Authorization")
+    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query])
 
     URLSession.shared.dataTask(with: req) { data, resp, err in
@@ -202,20 +236,36 @@ func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void
             done(.failed(first)); return
         }
         guard (resp as? HTTPURLResponse)?.statusCode == 200,
-              let me = obj?["data"] as? [String: Any],
-              let meObj = me["me"] as? [String: Any],
-              let wsList = meObj["workspaces"] as? [[String: Any]],
-              let firstWs = wsList.first,
-              let customer = firstWs["customer"] as? [String: Any],
+              let d = obj?["data"] as? [String: Any],
+              let ws = d["workspace"] as? [String: Any],
+              let customer = ws["customer"] as? [String: Any],
               let usage = customer["currentUsage"] as? Double else {
             done(.failed("railway: HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0) parse")); return
         }
+        // anniversary billing cycles are real (verified: 24th→24th) — read
+        // the period, never assume calendar months
         var period: String?
         if let bp = customer["billingPeriod"] as? [String: Any] {
             period = (bp["start"] as? String)?.prefix(10).description
         }
         done(.ok(CostReading(provider: "railway", mtdUSD: usage, periodStart: period, extra: nil)))
     }.resume()
+}
+
+func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void) {
+    let finish: (String) -> Void = { wsid in
+        railwayFetchCost(cfg.apiToken, workspaceId: wsid, done: done)
+    }
+    if let wsid = cfg.workspaceId, !wsid.isEmpty {
+        finish(wsid)
+    } else {
+        railwayDiscoverWorkspaceId(cfg.apiToken) { r in
+            switch r {
+            case .success(let id): finish(id)
+            case .failure(let e): done(.failed("railway: \(e.msg)"))
+            }
+        }
+    }
 }
 
 // MARK: - panel
