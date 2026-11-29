@@ -6,11 +6,19 @@ import Foundation
 
 struct VitalsSettings: Codable {
     var compact: Bool = false
+    var widgets: [String: Bool] = [:]
 }
 
 enum VitalsSettingsStore {
     static let path =
         NSHomeDirectory() + "/Library/Application Support/VitalsBar/settings.json"
+
+    /// canonical widget roster — the starter menu renders toggles for these
+    static let widgetIDs: [(id: String, label: String)] = [
+        ("disk", "disk"), ("net", "net"), ("credits", "credits"),
+        ("battery", "power"), ("memory", "memory"),
+        ("cost_railway", "cost: railway"), ("cost_aws", "cost: aws"),
+    ]
 
     static func load() -> VitalsSettings {
         let def = VitalsSettings()
@@ -19,6 +27,19 @@ enum VitalsSettingsStore {
             return def
         }
         return (try? JSONDecoder().decode(VitalsSettings.self, from: data)) ?? def
+    }
+
+    /// widgets default ON when unset — absence is consent
+    static func enabled(_ id: String) -> Bool {
+        load().widgets[id] ?? true
+    }
+
+    @discardableResult
+    static func toggleWidget(_ id: String) -> Bool {
+        var s = load()
+        s.widgets[id] = !(s.widgets[id] ?? true)
+        write(s)
+        return s.widgets[id] ?? true
     }
 
     @discardableResult

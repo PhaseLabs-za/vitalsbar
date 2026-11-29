@@ -45,11 +45,12 @@ final class CompactBar: NSObject {
     weak var credit: CreditPanel?
     weak var battery: BatteryPanel?
     weak var memory: MemoryPanel?
+    weak var cost: CostPanel?
 
     func install(disk: DiskPanel, net: NetPanel, credit: CreditPanel,
-                 battery: BatteryPanel, memory: MemoryPanel) {
+                 battery: BatteryPanel, memory: MemoryPanel, cost: CostPanel) {
         self.disk = disk; self.net = net; self.credit = credit
-        self.battery = battery; self.memory = memory
+        self.battery = battery; self.memory = memory; self.cost = cost
         let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = si
         buildMenu()
@@ -82,6 +83,7 @@ final class CompactBar: NSObject {
         seg(creditFragment(), ink: credit.map { creditInk($0) } ?? inkFrame)
         seg(batteryFragment(), ink: battery.map { batteryInk($0) } ?? inkFrame)
         seg(memoryFragment(), ink: memory.map { memInk($0) } ?? inkFrame)
+        seg(costFragment(), ink: cost.map { costInk($0) } ?? inkFrame)
 
         let cur: NSColor = blink ? worst : worst.withAlphaComponent(0.25)
         title.append(attr("_", cur))
@@ -108,7 +110,8 @@ final class CompactBar: NSObject {
         return g < d.dangerBelow ? inkCrit : g < d.warnBelow ? inkWarn : inkOK
     }
     func diskFragment() -> NSAttributedString? {
-        guard let d = disk, let i = d.lastInfo else { return nil }
+        guard let d = disk, let i = d.lastInfo,
+              VitalsSettingsStore.enabled("disk") else { return nil }
         let frac = max(0, min(1, i.free / i.total))
         let f = Int((frac * 10).rounded())
         let t = NSMutableAttributedString()
@@ -125,7 +128,7 @@ final class CompactBar: NSObject {
         return hot > n.redAbove ? inkCrit : hot > n.amberAbove ? inkWarn : inkOK
     }
     func netFragment() -> NSAttributedString? {
-        guard let netPanel = net else { return nil }
+        guard let netPanel = net, VitalsSettingsStore.enabled("net") else { return nil }
         let dl = (netPanel.rxHist.last ?? 0), ul = (netPanel.txHist.last ?? 0)
         guard dl > 0 || ul > 0 || !netPanel.rxHist.isEmpty else { return nil }
         let ink = netInk(netPanel)
@@ -161,7 +164,7 @@ final class CompactBar: NSObject {
         return c.statusInk(b.remaining)
     }
     func creditFragment() -> NSAttributedString? {
-        guard let c = credit else { return nil }
+        guard let c = credit, VitalsSettingsStore.enabled("credits") else { return nil }
         let t = NSMutableAttributedString()
         guard let b = c.aggregated() else {
             t.append(attr("❖ setup", inkFrame))
@@ -178,7 +181,8 @@ final class CompactBar: NSObject {
         return b.statusInk(i)
     }
     func batteryFragment() -> NSAttributedString? {
-        guard let b = battery, let i = b.last else { return nil }
+        guard let b = battery, let i = b.last,
+              VitalsSettingsStore.enabled("battery") else { return nil }
         let ink = batteryInk(b)
         let t = NSMutableAttributedString()
         t.append(attr("▮\(i.percent)%", ink))
@@ -190,8 +194,24 @@ final class CompactBar: NSObject {
         guard let i = m.last else { return inkFrame }
         return m.statusInk(i)
     }
+
+    func costInk(_ c: CostPanel) -> NSColor {
+        guard let a = c.aggregated() else { return inkFrame }
+        return c.ink(a.mtdUSD)
+    }
+    func costFragment() -> NSAttributedString? {
+        guard let c = cost, !c.dormant,
+              VitalsSettingsStore.enabled("cost_railway") || VitalsSettingsStore.enabled("cost_aws"),
+              let a = c.aggregated() else { return nil }
+        let ink = costInk(c)
+        let t = NSMutableAttributedString()
+        t.append(attr("Σ$", ink))
+        t.append(attr(String(format: "%.2f", a.mtdUSD), ink))
+        return t
+    }
     func memoryFragment() -> NSAttributedString? {
-        guard let m = memory, let i = m.last else { return nil }
+        guard let m = memory, let i = m.last,
+              VitalsSettingsStore.enabled("memory") else { return nil }
         let ink = memInk(m)
         let f = Int((i.usedFrac * 5).rounded())          // 5 cells, compact
         let t = NSMutableAttributedString()
@@ -219,6 +239,9 @@ final class CompactBar: NSObject {
         organ("> credits_sheet", panel: credit, key: "3")
         organ("> power_sheet", panel: battery, key: "4")
         organ("> memory_sheet", panel: memory, key: "5")
+        if let c = cost, !c.dormant {
+            organ("> cost_sheet", panel: c, key: "6")
+        }
         menu.addItem(.separator())
 
         menu.addItem(DisplayModeToggle.shared.menuItem())

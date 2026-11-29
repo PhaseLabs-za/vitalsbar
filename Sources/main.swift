@@ -14,6 +14,7 @@ final class VitalsBootstrap: NSObject, NSApplicationDelegate {
     let credit = CreditPanel()
     let battery = BatteryPanel()
     let memory = MemoryPanel()
+    let cost = CostPanel()
     let compact = CompactBar()
     var clock: Timer?
 
@@ -27,9 +28,10 @@ final class VitalsBootstrap: NSObject, NSApplicationDelegate {
         credit.install(compact: settings.compact)
         battery.install(compact: settings.compact)
         memory.install(compact: settings.compact)
+        cost.install(compact: settings.compact)   // self-gates: dormant if no active provider
         if settings.compact {
             compact.install(disk: disk, net: net, credit: credit,
-                            battery: battery, memory: memory)
+                            battery: battery, memory: memory, cost: cost)
         }
 
         clock = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -43,6 +45,7 @@ final class VitalsBootstrap: NSObject, NSApplicationDelegate {
             self.credit.tick()
             self.battery.tick()      // tick == blink + refresh (IOPS read is cheap)
             self.memory.tick()       // tick == blink + refresh (mach trap, no I/O)
+            self.cost.tick()         // dormant-aware: no-ops when inactive
             if settings.compact { self.compact.tick() }   // compose fragments last
         }
 

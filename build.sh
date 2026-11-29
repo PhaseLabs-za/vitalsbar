@@ -16,6 +16,7 @@ swiftc -O \
   Sources/CreditMonitor.swift \
   Sources/BatteryMonitor.swift \
   Sources/MemoryMonitor.swift \
+  Sources/CostMonitor.swift \
   Sources/CompactBar.swift \
   Sources/main.swift \
   -o "$BUILD/$APP.app/Contents/MacOS/$APP"
@@ -51,6 +52,12 @@ chmod +x "$HOME/Library/Application Support/VitalsBar/cleansweep.sh"
 if [ ! -f "$HOME/Library/Application Support/VitalsBar/credits.json" ]; then
   cp support/credits.example.json "$HOME/Library/Application Support/VitalsBar/credits.json"
   chmod 600 "$HOME/Library/Application Support/VitalsBar/credits.json"
+fi
+
+# costs config: deploy example once, never clobber user edits/secrets
+if [ ! -f "$HOME/Library/Application Support/VitalsBar/costs.json" ]; then
+  cp support/costs.example.json "$HOME/Library/Application Support/VitalsBar/costs.json"
+  chmod 600 "$HOME/Library/Application Support/VitalsBar/costs.json"
 fi
 
 echo "built → $(pwd)/$BUILD/$APP.app"

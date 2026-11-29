@@ -57,6 +57,7 @@ final class BatteryPanel: NSObject {
     var statLines: [NSMenuItem] = []
 
     func install(compact: Bool = false) {
+        guard VitalsSettingsStore.enabled("battery") else { return }
         if !compact {
             let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             statusItem = si

@@ -1,0 +1,432 @@
+// CostMonitor.swift — cloud cost vitals module (sixth organ family)
+// Month-to-date spend per cloud provider, aggregated in one bar item:
+//   Σ$47.21_
+// Providers (each gated by its own settings.widgets id):
+//   • railway — GraphQL backboard: me{workspaces{customer{currentUsage
+//     billingPeriod{start end}}}}. Shape verified by live introspection
+//     2026-11-29 (Customer.currentUsage: Float = MTD spend USD).
+//   • aws — Cost Explorer GetCostAndUsage (UnblendedCost, MONTHLY),
+//     SigV4-signed in-process with CryptoKit; no boto/subprocess. CE lives
+//     at ce.us-east-1.amazonaws.com (global endpoint semantics).
+// Secrets live in costs.json (mode 600, example deployed by build.sh).
+// Thresholds judge MTD; sheet shows projection to end of month so the
+// number answers "will this hurt?"
+
+import AppKit
+import CryptoKit
+
+// MARK: - config
+
+struct RailwayCostConfig: Codable { let apiToken: String; let workspaceId: String? }
+
+struct AWSCostConfig: Codable {
+    let accessKeyId: String
+    let secretAccessKey: String
+    var region: String?                 // SIGN-in region for the caller; CE endpoint per below
+}
+
+struct CostsConfig: Codable {
+    var pollSeconds: Int?
+    var warnOverMTDUSD: Double?
+    var dangerOverMTDUSD: Double?
+    var railway: RailwayCostConfig?
+    var aws: AWSCostConfig?
+}
+
+let costsConfigPath =
+    NSHomeDirectory() + "/Library/Application Support/VitalsBar/costs.json"
+
+func loadCostsConfig() -> CostsConfig? {
+    guard let data = FileManager.default.contents(atPath: costsConfigPath),
+          let cfg = try? JSONDecoder().decode(CostsConfig.self, from: data) else { return nil }
+    return cfg
+}
+
+// MARK: - readings
+
+struct CostReading {
+    let provider: String
+    let mtdUSD: Double
+    let periodStart: String?            // display-ready, provider-shaped
+    let extra: String?                  // e.g. last-month figure
+}
+
+enum CostResult {
+    case ok(CostReading)
+    case failed(String)
+}
+
+// MARK: - SigV4 (AWS Cost Explorer)
+
+enum SigV4 {
+    static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+    static func hmac(_ key: Data, _ msg: String) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data(msg.utf8), using: SymmetricKey(data: key)))
+    }
+    static func sha256Hex(_ s: String) -> String {
+        hex(Data(SHA256.hash(data: Data(s.utf8))))
+    }
+
+    /// Signs and executes a JSON POST against a sigv4 service.
+    static func post(service: String, host: String, region: String,
+                     target: String, body: String,
+                     accessKey: String, secretKey: String,
+                     done: @escaping (Result<(Data, HTTPURLResponse?), Error>) -> Void) {
+        let url = URL(string: "https://\(host)/")!
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+
+        let amzDate = { () -> String in
+            let f = DateFormatter()
+            f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+            f.timeZone = TimeZone(identifier: "UTC")
+            return f.string(from: Date())
+        }()
+        let dateStamp = String(amzDate.prefix(8))
+        let payloadHash = sha256Hex(body)
+
+        req.addValue("application/x-amz-json-1.1", forHTTPHeaderField: "Content-Type")
+        req.addValue(host, forHTTPHeaderField: "Host")
+        req.addValue(amzDate, forHTTPHeaderField: "X-Amz-Date")
+        req.addValue(target, forHTTPHeaderField: "X-Amz-Target")
+
+        let canonicalHeaders =
+            "content-type:application/x-amz-json-1.1\nhost:\(host)\nx-amz-date:\(amzDate)\nx-amz-target:\(target)\n"
+        let signedHeaders = "content-type;host;x-amz-date;x-amz-target"
+        let canonicalRequest = "POST\n/\n\n\(canonicalHeaders)\n\(signedHeaders)\n\(payloadHash)"
+
+        let scope = "\(dateStamp)/\(region)/\(service)/aws4_request"
+        let stringToSign = "AWS4-HMAC-SHA256\n\(amzDate)\n\(scope)\n\(sha256Hex(canonicalRequest))"
+
+        var kDate = Data("AWS4\(secretKey)".utf8)
+        for salt in [dateStamp, region, service, "aws4_request"] {
+            kDate = hmac(kDate, salt)
+        }
+        let signature = hex(hmac(kDate, stringToSign))
+
+        req.addValue("AWS4-HMAC-SHA256 Credential=\(accessKey)/\(scope), " +
+                     "SignedHeaders=\(signedHeaders), Signature=\(signature)",
+                     forHTTPHeaderField: "Authorization")
+        req.httpBody = Data(body.utf8)
+        req.timeoutInterval = 20
+
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err { done(.failure(err)); return }
+            done(.success((data ?? Data(), resp as? HTTPURLResponse)))
+        }.resume()
+    }
+}
+
+// MARK: - AWS Cost Explorer
+
+func monthBounds(now: Date = Date()) -> (monthStart: String, nextMonthStart: String, prevMonthStart: String) {
+    let cal = Calendar.current
+    let s = cal.date(from: cal.dateComponents([.year, .month], from: now))!
+    let nxt = cal.date(byAdding: .month, value: 1, to: s)!
+    let prv = cal.date(byAdding: .month, value: -1, to: s)!
+    let df = { (d: Date) -> String in
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
+        return f.string(from: d)
+    }
+    return (df(s), df(nxt), df(prv))
+}
+
+func fetchAWS(_ cfg: AWSCostConfig, done: @escaping (CostResult) -> Void) {
+    let b = monthBounds()
+    // one call spans prev+current month; MONTHLY granularity yields 2 rows
+    let body = """
+    {"TimePeriod":{"Start":"\(b.prevMonthStart)","End":"\(b.nextMonthStart)"},
+     "Granularity":"MONTHLY","Metrics":["UnblendedCost"]}
+    """.replacingOccurrences(of: "\n", with: "")
+
+    SigV4.post(service: "ce", host: "ce.us-east-1.amazonaws.com", region: "us-east-1",
+               target: "AWSInsightsIndexService.GetCostAndUsage", body: body,
+               accessKey: cfg.accessKeyId, secretKey: cfg.secretAccessKey) { r in
+        switch r {
+        case .failure(let e):
+            done(.failed(e.localizedDescription))
+        case .success(let (data, resp)):
+            guard (resp?.statusCode) == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let periods = obj["ResultsByTime"] as? [[String: Any]] else {
+                let why = "HTTP \((resp?.statusCode ?? 0)) " +
+                    (String(data: data, encoding: .utf8)?.prefix(60).description ?? "ce error")
+                done(.failed(why)); return
+            }
+            let amounts: [Double] = periods.compactMap { p in
+                let tot = p["Total"] as? [String: Any],
+                    u = tot?["UnblendedCost"] as? [String: Any],
+                    a = u?["Amount"] as? String
+                return a.flatMap(Double.init)
+            }
+            guard amounts.count >= 2 else {
+                done(.failed("ce: unexpected shape")); return
+            }
+            let lastMonth = amounts[0], mtd = amounts[1]
+            done(.ok(CostReading(provider: "aws", mtdUSD: mtd,
+                                 periodStart: b.monthStart,
+                                 extra: String(format: "oct…%.2f", lastMonth).replacingOccurrences(of: "oct…", with: ""))))
+        }
+    }
+}
+
+// MARK: - Railway
+
+func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void) {
+    // Path verified by introspection: Customer.currentUsage = MTD spend (USD),
+    // billingPeriod bounds the cycle. Tokens are per-workspace; first
+    // workspace is the right one for team tokens.
+    let ws = cfg.workspaceId.map { "(id: \"\($0)\") " } ?? ""
+    let query = """
+    query { me { workspaces \(ws){
+      id name
+      customer { currentUsage billingPeriod { start end } }
+    } } }
+    """.replacingOccurrences(of: "\n", with: " ")
+
+    var req = URLRequest(url: URL(string: "https://backboard.railway.app/graphql/v2")!)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 20
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("Bearer \(cfg.apiToken)", forHTTPHeaderField: "Authorization")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query])
+
+    URLSession.shared.dataTask(with: req) { data, resp, err in
+        guard err == nil else { done(.failed(err!.localizedDescription)); return }
+        guard let data else { done(.failed("empty response")); return }
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let errs = obj?["errors"] as? [[String: Any]],
+           let first = (errs.first?["message"] as? String) {
+            done(.failed(first)); return
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let me = obj?["data"] as? [String: Any],
+              let meObj = me["me"] as? [String: Any],
+              let wsList = meObj["workspaces"] as? [[String: Any]],
+              let firstWs = wsList.first,
+              let customer = firstWs["customer"] as? [String: Any],
+              let usage = customer["currentUsage"] as? Double else {
+            done(.failed("railway: HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0) parse")); return
+        }
+        var period: String?
+        if let bp = customer["billingPeriod"] as? [String: Any] {
+            period = (bp["start"] as? String)?.prefix(10).description
+        }
+        done(.ok(CostReading(provider: "railway", mtdUSD: usage, periodStart: period, extra: nil)))
+    }.resume()
+}
+
+// MARK: - panel
+
+final class CostPanel: NSObject {
+    private(set) var statusItem: NSStatusItem?
+    private(set) var menu: NSMenu?
+    var blink = false
+    private(set) var dormant = true            // no active providers / disabled
+
+    var cfg: CostsConfig?
+    var readings: [String: CostReading] = [:]  // provider → last good read
+    var errors: [String: String] = [:]
+    var pollTimer: Timer?
+
+    var statLines: [NSMenuItem] = []
+
+    var warnOver:  Double { cfg?.warnOverMTDUSD  ?? 150 }
+    var dangerOver: Double { cfg?.dangerOverMTDUSD ?? 300 }
+
+    // MARK: gating
+
+    var activeProviders: [String] {
+        var out: [String] = []
+        if VitalsSettingsStore.enabled("cost_railway"), cfg?.railway != nil { out.append("railway") }
+        if VitalsSettingsStore.enabled("cost_aws"), cfg?.aws != nil { out.append("aws") }
+        return out
+    }
+
+    // MARK: lifecycle
+
+    func install(compact: Bool) {
+        cfg = loadCostsConfig()
+        let active = activeProviders
+        dormant = active.isEmpty
+        guard !dormant else { return }
+
+        if !compact {
+            let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            statusItem = si
+        }
+        buildMenu()
+        paintWaiting()
+        poll()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: Double(cfg?.pollSeconds ?? 900),
+                                         repeats: true) { [weak self] _ in
+            self?.poll()
+        }
+    }
+    func tick() {                                    // 1 Hz cosmetics only
+        guard !dormant, let agg = aggregated() else { return }
+        paint(reading: agg)
+    }
+
+    // MARK: polling
+
+    func poll() {
+        for p in activeProviders {
+            switch (p, cfg?.railway, cfg?.aws) {
+            case ("railway", .some(let rc), _):
+                fetchRailway(rc) { [weak self] result in
+                    DispatchQueue.main.async { self?.absorb(result) }
+                }
+            case ("aws", _, .some(let ac)):
+                fetchAWS(ac) { [weak self] result in
+                    DispatchQueue.main.async { self?.absorb(result) }
+                }
+            default: break
+            }
+        }
+    }
+
+    func absorb(_ r: CostResult) {
+        switch r {
+        case .ok(let reading):
+            readings[reading.provider] = reading
+            errors.removeValue(forKey: reading.provider)
+        case .failed(let why):
+            errors["_last"] = why                 // keep last good on the bar
+        }
+        rebuildStats()
+        if let agg = aggregated() { paint(reading: agg) }
+    }
+
+    func aggregated() -> CostReading? {
+        let rs = activeProviders.compactMap { readings[$0] }
+        guard !rs.isEmpty else { return nil }
+        return CostReading(provider: "Σ",
+                           mtdUSD: rs.reduce(0) { $0 + $1.mtdUSD },
+                           periodStart: nil, extra: nil)
+    }
+
+    // MARK: ink & projection
+
+    func ink(_ mtd: Double) -> NSColor {
+        mtd >= dangerOver ? inkCrit : mtd >= warnOver ? inkWarn : inkOK
+    }
+
+    func projectedUSD(_ mtd: Double) -> Double {
+        let cal = Calendar.current
+        let now = Date()
+        let day = cal.component(.day, from: now)
+        let days = cal.range(of: .day, in: .month, for: now)?.count ?? 30
+        return mtd / Double(max(day, 1)) * Double(days)
+    }
+
+    // MARK: paint
+
+    func paintWaiting() {
+        let t = NSMutableAttributedString()
+        t.append(attr("Σ setup_", inkFrame))
+        statusItem?.button?.attributedTitle = t
+        statusItem?.button?.toolTip = "vitalsbar/cost :: configure \(costsConfigPath)"
+    }
+
+    func paint(reading: CostReading) {
+        let col = ink(reading.mtdUSD)
+        let numCol: NSColor
+        if reading.mtdUSD >= dangerOver {          // pulse past the danger line
+            numCol = blink ? inkCrit : inkCrit.blended(withFraction: 0.45, of: .black) ?? inkCrit
+        } else { numCol = col }
+
+        let t = NSMutableAttributedString()
+        t.append(attr("Σ$", inkFrame))
+        t.append(attr(String(format: "%.2f", reading.mtdUSD), numCol))
+        t.append(attr("_", blink ? col : col.withAlphaComponent(0.25)))
+        statusItem?.button?.attributedTitle = t
+        statusItem?.button?.toolTip = String(
+            format: "vitalsbar/cost :: MTD $%.2f :: projected $%.2f this cycle",
+            reading.mtdUSD, projectedUSD(reading.mtdUSD))
+    }
+
+    // MARK: menu
+
+    func buildMenu() {
+        let menu = NSMenu()
+        for _ in 0..<7 {
+            let it = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            it.isEnabled = false
+            menu.addItem(it); statLines.append(it)
+        }
+        menu.addItem(.separator())
+        let refresh = NSMenuItem(title: "> refresh_now", action: #selector(pollNow), keyEquivalent: "r")
+        refresh.target = self
+        let openCfg = NSMenuItem(title: "> open_costs.json", action: #selector(openConfig), keyEquivalent: "o")
+        openCfg.target = self
+        [refresh, openCfg].forEach(menu.addItem)
+        menu.addItem(DisplayModeToggle.shared.menuItem())
+        let quit = NSMenuItem(title: "> exit_vitalsbar",
+                              action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+        statusItem?.menu = menu
+        self.menu = menu
+    }
+
+    func rebuildStats() {
+        var lines: [NSAttributedString] = [
+            attr("┌─ COST ──────────────────┐", inkFrame, phMono(11, .regular)),
+        ]
+        if activeProviders.isEmpty {
+            lines.append(attr("│ no providers enabled/config", inkWarn, phMono(11, .regular)))
+            lines.append(attr("│ path:", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│   …/VitalsBar/costs.json", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│ {\"railway\":{\"apiToken\":\"…\"},", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│  \"aws\":{\"accessKeyId\":\"…\",", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│         \"secretAccessKey\":\"…\"}}", inkFrame, phMono(11, .regular)))
+            lines.append(attr("└─ STATUS: AWAITING CONFIG", inkWarn, phMono(11, .regular)))
+        } else {
+            for p in activeProviders {
+                if let r = readings[p] {
+                    lines.append(attr(String(format: "│ %@   $%.2f MTD%@",
+                                             p as NSString, r.mtdUSD,
+                                             r.periodStart.map { "  (\($0))" } ?? ""),
+                                      ink(r.mtdUSD), phMono(11, .regular)))
+                } else {
+                    let why = errors[p] ?? errors["_last"] ?? "waiting…"
+                    lines.append(attr("│ \(p)  ⌀ \(why.prefix(30))",
+                                      inkWarn, phMono(11, .regular)))
+                }
+            }
+            while lines.count < 5 { lines.append(attr("│", inkFrame, phMono(11, .regular))) }
+            if let agg = aggregated() {
+                let proj = projectedUSD(agg.mtdUSD)
+                lines[5] = attr(String(format: "│ MTD    $%.2f", agg.mtdUSD), inkFrame, phMono(11, .regular))
+                lines[6] = attr(String(format: "│ proj   $%.2f by period end", proj),
+                                ink(proj), phMono(11, .regular))
+            }
+            let mtd = aggregated()?.mtdUSD ?? 0
+            let verdict: (String, NSColor) =
+                mtd >= dangerOver ? ("STATUS: BURN ███ OVER BUDGET", inkCrit)
+                : mtd >= warnOver ? ("STATUS: ELEVATED ░ watch spend", inkWarn)
+                : ("STATUS: WITHIN RANGE", inkOK)
+            if lines.count > 7 { lines[7] = attr("└─ " + verdict.0, verdict.1, phMono(11, .regular)) }
+            else { lines.append(attr("└─ " + verdict.0, verdict.1, phMono(11, .regular))) }
+        }
+        for (i, a) in lines.enumerated() where i < statLines.count {
+            statLines[i].attributedTitle = a
+        }
+    }
+
+    // MARK: actions
+
+    @objc func pollNow() { poll() }
+
+    @objc func openConfig() {
+        let ws = NSWorkspace.shared
+        let dir = (costsConfigPath as NSString).deletingLastPathComponent
+        if FileManager.default.fileExists(atPath: costsConfigPath) {
+            ws.open(URL(fileURLWithPath: costsConfigPath))
+        } else {
+            ws.selectFile(nil, inFileViewerRootedAtPath: dir)
+        }
+    }
+}

@@ -29,6 +29,7 @@ final class DiskPanel: NSObject, NSMenuDelegate {
     /// compact=true: build everything EXCEPT our own status item — the
     /// CompactBar hosts our sheet as a submenu and paints the fragment.
     func install(compact: Bool = false) {
+        guard VitalsSettingsStore.enabled("disk") else { return }
         if !compact {
             let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             statusItem = si

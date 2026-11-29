@@ -108,6 +108,7 @@ final class NetPanel: NSObject {
     var statLines: [NSMenuItem] = []
 
     func install(compact: Bool = false) {
+        guard VitalsSettingsStore.enabled("net") else { return }
         if !compact {
             let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             statusItem = si

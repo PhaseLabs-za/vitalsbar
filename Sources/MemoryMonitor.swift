@@ -63,6 +63,7 @@ final class MemoryPanel: NSObject {
     var statLines: [NSMenuItem] = []
 
     func install(compact: Bool = false) {
+        guard VitalsSettingsStore.enabled("memory") else { return }
         if !compact {
             let si = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             statusItem = si

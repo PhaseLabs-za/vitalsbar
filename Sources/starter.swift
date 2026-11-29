@@ -49,6 +49,20 @@ final class StarterPanel: NSObject, NSMenuDelegate {
         menu.addItem(flip)
         flipItem = flip
 
+        // per-widget activation matrix — same bounce-to-apply contract.
+        // A submenu keeps the top level to three actionable rows.
+        let widgetsItem = NSMenuItem(title: "> widgets ▸", action: nil, keyEquivalent: "")
+        let widgetsMenu = NSMenu()
+        widgetsMenu.delegate = self            // re-glyph on every open
+        for w in VitalsSettingsStore.widgetIDs {
+            let it = NSMenuItem(title: w.label, action: #selector(toggleWidget(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = w.id
+            widgetsMenu.addItem(it)
+        }
+        widgetsItem.submenu = widgetsMenu
+        menu.addItem(widgetsItem)
+
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "> quit_starter (relaunches via agent)",
                               action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -113,7 +127,26 @@ final class StarterPanel: NSObject, NSMenuDelegate {
                 ? "> expand_organs (restarts vb)"
                 : "> compact_organs (restarts vb)",
             inkValue, phMono(11, .regular))
+        if menu !== statusItem?.menu {
+            // the widgets submenu: refresh ◉/○ state per row
+            let on = VitalsSettingsStore.load().widgets
+            for item in menu.items {
+                guard let id = item.representedObject as? String else { continue }
+                let isEnabled = on[id] ?? true
+                item.attributedTitle = attr(
+                    (isEnabled ? "◉ " : "○ ") + item.title,
+                    isEnabled ? inkOK : inkFrame, phMono(11, .regular))
+            }
+        }
         refreshIcon()
+    }
+
+    /// widget toggle from the starter menu: flip the flag, bounce the main
+    /// app so it re-reads settings at launch
+    @objc func toggleWidget(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        VitalsSettingsStore.toggleWidget(id)
+        restartMain()
     }
 
     // MARK: actions

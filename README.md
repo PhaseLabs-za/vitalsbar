@@ -76,15 +76,56 @@ its menu. All items share one 1 Hz clock; cursor `_` blinks in phase.
 | **Credits** `❖ $16.11 ▏████░░░░_` | LLM API credit balance | per-provider balance/used, trend sparkline, verdict; `> refresh_now` ⌘R, `> open_credits.json` ⌘O |
 | **Power** `[▮▮▮▮▮▮▯▯▯▯]75%⚡_` | charge gauge + bolt | source (AC/battery/charging), time remaining, thresholds, `> open_battery_settings` ⌘B |
 | **Memory** `▥ [█████░░░░]8.6G ▏Δ5.4G_` | used gauge + swap | installed physical, used, available, swap, verdict (NOMINAL / STRAINED ░ / PRESSURE ███), `> open_activity_monitor` ⌘M |
+| **Cost** `Σ$47.21_` | month-to-date cloud spend | per-provider MTD (Railway, AWS), projection to period end, verdict; `> refresh_now` ⌘R, `> open_costs.json` ⌘O |
 
 ### Color & redundancy
 
 Ink is semantic — green `inkOK`, amber `inkWarn`, red `inkCrit` — with every
 threshold judged per-organ (disk < 25 GB / < 10 GB; credits < $10 / < $3;
-battery < 25% / < 10%; memory by swap growth ≥ 4 GB / ≥ 8 GB). Color never
-carries state alone: every verdict also has glyph texture (█░ ▮▯), literal
-text ("NOMINAL" / "HEAVY ██" / "LOW ███ TOP UP SOON"), and motion — critical
-values pulse bright/deep on the shared clock.
+battery < 25% / < 10%; memory by swap growth ≥ 4 GB / ≥ 8 GB; cost > $150 /
+> $300 MTD). Color never carries state alone: every verdict also has glyph
+texture (█░ ▮▯), literal text ("NOMINAL" / "HEAVY ██" / "LOW ███ TOP UP
+SOON"), and motion — critical values pulse bright/deep on the shared clock.
+
+### Cost monitoring (Railway + AWS)
+
+The **Cost organ** shows month-to-date spend aggregated across enabled
+providers (bar: `Σ$47.21_`; sheet breaks it down and projects the cycle-end
+total from your daily burn rate). Configure secrets in
+`~/Library/Application Support/VitalsBar/costs.json` (mode 600, template
+deployed by `build.sh`):
+
+```json
+{
+  "pollSeconds": 900,
+  "warnOverMTDUSD": 150,
+  "dangerOverMTDUSD": 300,
+  "railway": { "apiToken": "…team token from Account → API Tokens…" },
+  "aws": { "region": "us-east-1",
+           "accessKeyId": "…IAM key with ce:GetCostAndUsage…",
+           "secretAccessKey": "…" }
+}
+```
+
+- **Railway**: GraphQL `me → workspaces → customer → currentUsage`
+  (month-to-date, USD) — shape verified against the live schema.
+- **AWS**: Cost Explorer `GetCostAndUsage` (UnblendedCost, monthly), signed
+  in-process with SigV4/CryptoKit — no boto, no subprocess. IAM policy needs
+  only `ce:GetCostAndUsage`.
+
+Each provider activates independently via the widget toggles (below); a
+provider with no toggle and no credentials stays invisible.
+
+### Widget activation toggles
+
+Seven widgets — disk, net, credits, power, memory, cost: railway, cost: aws —
+each has an on/off switch in the starter menu:
+**⏻ → `> widgets ▸`**, rows marked `◉` (on) / `○` (off). Clicking flips the
+flag and restarts the main app so it re-applies at launch (the same
+bounce-to-apply contract as the display toggle). Disabled organs drop their
+menu-bar item and compact fragment entirely; dormant cost providers stop
+polling. State persists in `settings.json`'s `"widgets"` object — absent keys
+default to on.
 
 ### Display modes: expanded ↔ compact
 
@@ -187,12 +228,14 @@ VitalsBar/
 │   ├── CreditMonitor.swift  ← LLM API credit balance (OpenRouter today)
 │   ├── BatteryMonitor.swift ← power vitals (IOKit power sources, IOPSKeys.h)
 │   ├── MemoryMonitor.swift  ← memory pressure (host_statistics64 + swap)
+│   ├── CostMonitor.swift    ← cloud MTD spend (Railway GraphQL + AWS CE/SigV4)
 │   ├── CompactBar.swift     ← single-item mode + shared display-mode toggle
-│   ├── starter.swift        ← companion resurrection icon (built as Starter.app)
+│   ├── starter.swift        ← companion resurrection icon + widget toggles (built as Starter.app)
 │   └── main.swift           ← single NSApplication, five panels, one 1 Hz clock
 ├── support/
 │   ├── cleansweep.sh        ← sweep script (deployed to Application Support)
-│   └── credits.example.json ← credits config template
+│   ├── credits.example.json ← credits config template
+│   └── costs.example.json   ← cost config template (Railway/AWS keys)
 ├── build.sh                 ← swiftc → build/{VitalsBar,Starter}.app + agents
 ├── legacy/                  ← original per-app sources, kept for reference
 └── README.md
