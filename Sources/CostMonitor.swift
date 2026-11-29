@@ -257,8 +257,16 @@ func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void
         railwayFetchCost(cfg.apiToken, workspaceId: wsid, done: done)
     }
     if let wsid = cfg.workspaceId, !wsid.isEmpty {
-        finish(wsid)
-    } else {
+        finish(wsid); return
+    }
+    // Token prefixes (observed live): rlwy_acct_ = account token → `me` root
+    // works and lists all workspaces. rlwy_wksp_ = workspace token → `me` is
+    // forbidden, but projects-self-discovery + workspace(workspaceId:) works.
+    // Unknown prefix: try the account path first, fall back to discovery.
+    let isWorkspaceToken = cfg.apiToken.hasPrefix("rlwy_wksp_")
+    let isAccountToken = cfg.apiToken.hasPrefix("rlwy_acct_")
+
+    if isWorkspaceToken {
         railwayDiscoverWorkspaceId(cfg.apiToken) { r in
             switch r {
             case .success(let id): finish(id)
@@ -266,7 +274,60 @@ func fetchRailway(_ cfg: RailwayCostConfig, done: @escaping (CostResult) -> Void
                 if case .msg(let m) = e { done(.failed("railway: \(m)")) }
             }
         }
+        return
     }
+
+    // account (or unknown) token: me{workspaces} carries everything in one hop
+    railwayMePath(cfg.apiToken) { meResult in
+        switch meResult {
+        case .success(let reading): done(.ok(reading))
+        case .failure(let why) where isAccountToken:
+            done(.failed("railway: \(why.msg)"))     // account token: no fallback makes sense
+        case .failure:
+            // unknown prefix: me failed — fall back to the workspace flow
+            railwayDiscoverWorkspaceId(cfg.apiToken) { r in
+                switch r {
+                case .success(let id): finish(id)
+                case .failure(let e):
+                    if case .msg(let m) = e { done(.failed("railway: \(m)")) }
+                }
+            }
+        }
+    }
+}
+
+/// one-hop account-token path: me → first workspace → customer
+func railwayMePath(_ token: String, done: @escaping (Result<CostReading, CostError>) -> Void) {
+    let query = "query { me { workspaces { id name customer { currentUsage billingPeriod { start end } } } } }"
+    var req = URLRequest(url: URL(string: "https://backboard.railway.app/graphql/v2")!)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 20
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query])
+
+    URLSession.shared.dataTask(with: req) { data, resp, err in
+        guard err == nil, let data else {
+            done(.failure(.msg(err?.localizedDescription ?? "empty"))); return
+        }
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let errs = obj?["errors"] as? [[String: Any]],
+           let m = errs.first?["message"] as? String { done(.failure(.msg(m))); return }
+        guard let d = obj?["data"] as? [String: Any],
+              let me = d["me"] as? [String: Any],
+              let wsList = me["workspaces"] as? [[String: Any]],
+              let ws = wsList.first,
+              let customer = ws["customer"] as? [String: Any],
+              let usage = customer["currentUsage"] as? Double else {
+            done(.failure(.msg("railway: me-path parse (no workspaces?)"))); return
+        }
+        var period: String?
+        if let bp = customer["billingPeriod"] as? [String: Any] {
+            period = (bp["start"] as? String)?.prefix(10).description
+        }
+        done(.success(CostReading(provider: "railway", mtdUSD: usage,
+                                  periodStart: period, extra: nil)))
+    }.resume()
 }
 
 // MARK: - panel
