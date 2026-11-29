@@ -62,7 +62,15 @@ Legacy sources are archived under `legacy/`.
 
 `build.sh` compiles both binaries with `swiftc -O`, ad-hoc codesigns them,
 deploys runtime support files, and loads the two LaunchAgents. Requirements:
-macOS 12+, Xcode command-line tools (`xcode-select --install`).
+macOS 12+, Xcode command-line tools (`xcode-select --install`) or full Xcode.
+
+Note for builders: `build.sh` passes an explicit Swift target
+(`-target arm64-apple-macos12.0`). Without it, recent toolchains stamp the
+*build host's* OS version into the Mach-O (`minos`), which LaunchServices
+enforces over `Info.plist`'s `LSMinimumSystemVersion` — producing binaries
+that bounce with "You can't use this version of the application with this
+version of macOS" on anything older than the build machine. Intel hosts:
+swap the arch in the target (`x86_64-apple-macos12.0`).
 
 ### The five organs
 
@@ -100,15 +108,22 @@ deployed by `build.sh`):
   "pollSeconds": 900,
   "warnOverMTDUSD": 150,
   "dangerOverMTDUSD": 300,
-  "railway": { "apiToken": "…team token from Account → API Tokens…" },
+  "railway": { "apiToken": "…account (rlwy_acct_) or workspace (rlwy_wksp_) token from Account → API Tokens…",
+               "workspaceId": "optional — set to skip auto-discovery" },
   "aws": { "region": "us-east-1",
            "accessKeyId": "…IAM key with ce:GetCostAndUsage…",
            "secretAccessKey": "…" }
 }
 ```
 
-- **Railway**: GraphQL `me → workspaces → customer → currentUsage`
-  (month-to-date, USD) — shape verified against the live schema.
+- **Railway**: GraphQL, token-type aware — account tokens (`rlwy_acct_…`)
+  read `me → workspaces → customer → currentUsage`; workspace tokens
+  (`rlwy_wksp_…`) can't touch the account-scoped `me` root, so the app
+  discovers the workspace id from `projects` and reads
+  `workspace(workspaceId:) → customer → currentUsage` instead. Unknown token
+  prefixes try the account path and fall back to discovery. The sheet labels
+  the cycle with the provider's real `billingPeriod` (Railway bills on
+  anniversary dates, not calendar months — verified live).
 - **AWS**: Cost Explorer `GetCostAndUsage` (UnblendedCost, monthly), signed
   in-process with SigV4/CryptoKit — no boto, no subprocess. IAM policy needs
   only `ce:GetCostAndUsage`.
