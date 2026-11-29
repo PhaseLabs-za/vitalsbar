@@ -1,20 +1,39 @@
 # VitalsBar
 
-One menu-bar app, five system-vitals organs, one terminal-aesthetic skin —
-plus an immortal companion icon that keeps it alive.
+**VitalsBar** is a native macOS menu-bar instrument that renders your machine's
+five essential signs — disk, network, LLM credit balance, battery, and memory
+pressure — as live phosphor gauges in the style of a vintage terminal. It is
+one small binary written in pure Swift/AppKit: no frameworks, no Electron, no
+subprocess scraping — every number is read straight from the kernel
+(route-table sysctls, mach traps, IOKit blobs) once per second on a single
+shared clock.
+
+Where most system monitors open a window, VitalsBar lives in the
+menu bar: a one-glance gauge per organ, a detailed teletype-style status
+sheet in each menu, thresholds that escalate green → amber → red with the
+value never encoded by color alone (glyphs, text verdicts and pulsing motion
+carry every state), and a one-click disk sweeper that reclaims cache space
+without ever opening Finder. A companion "starter" icon watches over the
+whole suite with a 5-second heartbeat and can revive it — or flip all five
+gauges into a single compact item — from a menu that never dies.
+
+Built for people who keep a terminal open and like their machine to speak
+the same language: monospaced, box-drawn, and honest about what it knows.
 
 ```
- ┌ disk module ─────────────────┐   ┌ net module ────────────────┐   ┌ credits ───────┐
- │ [█████░░░░░] 213.4G_         │   │ ▼  512K/s  ▲  128K/s ▏▁▃▅█_│   │ ❖ $38.25 ▏███_ │
- │  status sheet + sweeper      │   │  sparklines + session rx/tx │   │ balance sheet  │
- └──────────────────────────────┘   └─────────────────────────────┘   └────────────────┘
- ┌ power ───────────────────────┐   ┌ memory ─────────────────────┐
- │ [▮▮▮▮▮▮▯▯▯▯] 75%⚡_          │   │ ▥ [█████░░░░] 8.6G ▏Δ5.4G_  │
- │  IOKit charge + time-remain  │   │  host_statistics64 + swap    │
- └──────────────────────────────┘   └──────────────────────────────┘
+ ┌ disk ────────────────────────┐  ┌ net ────────────────────────┐  ┌ credits ────────┐
+ │ [█████░░░░░] 213.4G_         │  │ ▼ 512K/s ▲ 128K/s ▏▁▃▅█_    │  │ ❖ $38.25 ▏███_  │
+ │  status sheet + sweeper      │  │  sparklines + session rx/tx │  │  balance sheet  │
+ └──────────────────────────────┘  └─────────────────────────────┘  └─────────────────┘
+ ┌ power ───────────────────────┐  ┌ memory ────────────────────────┐
+ │ [▮▮▮▮▮▮▯▯▯▯] 75%⚡_           │  │ ▥ [█████░░░░] 8.6G ▏Δ5.4G_     │
+ │  IOKit charge + time-remain  │  │  host_statistics64 + swap      │
+ └──────────────────────────────┘  └────────────────────────────────┘
 
- compact mode — all five in one item:
- [██░]213G ▏ ▼512K ▲128K▁▃▅▇ ▏ ❖$16 ▏ ▮75%⚡ ▏ ▥████░8.6G_
+ compact mode — all five organs in a single item, ▏-separated,
+ the trailing cursor inked by the worst organ's status:
+
+ [██░]213.4G ▏ ▼512K/s ▲128K/s ▏ ❖$16 ▏ ▮75%⚡ ▏ ▥████░8.6G_
 ```
 
 ## Origin
@@ -124,7 +143,7 @@ balance and surface the error inline in the sheet.
 
 The disk organ's **SWEEP TARGETS** submenu is powered by
 `support/cleansweep.sh` (deployed to
-`~/Library/Application Support/VitasBar/` on build). Opening it scans the
+`~/Library/Application Support/VitalsBar/` on build). Opening it scans the
 usual suspects — Xcode DerivedData, Gradle/npm/pip/cargo caches, simulator
 runtimes, project `node_modules`/`build`/`dist` strata — and lists each zone
 with its size; click one to purge it in Terminal, or `> run_full_sweep.sh`
