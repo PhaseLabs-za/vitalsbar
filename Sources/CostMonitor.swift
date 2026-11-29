@@ -489,16 +489,16 @@ final class CostPanel: NSObject {
         ]
         if activeProviders.isEmpty {
             lines.append(attr("│ no providers enabled/config", inkWarn, phMono(11, .regular)))
-            lines.append(attr("│ path:", inkFrame, phMono(11, .regular)))
-            lines.append(attr("│   …/VitalsBar/costs.json", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│ path: …/VitalsBar/costs.json", inkFrame, phMono(11, .regular)))
             lines.append(attr("│ {\"railway\":{\"apiToken\":\"…\"},", inkFrame, phMono(11, .regular)))
             lines.append(attr("│  \"aws\":{\"accessKeyId\":\"…\",", inkFrame, phMono(11, .regular)))
             lines.append(attr("│         \"secretAccessKey\":\"…\"}}", inkFrame, phMono(11, .regular)))
+            lines.append(attr("│", inkFrame, phMono(11, .regular)))
             lines.append(attr("└─ STATUS: AWAITING CONFIG", inkWarn, phMono(11, .regular)))
         } else {
-            for p in activeProviders {
+            for p in activeProviders.prefix(2) {
                 if let r = readings[p] {
-                    lines.append(attr(String(format: "│ %@   $%.2f MTD%@",
+                    lines.append(attr(String(format: "│ %@   $%.2f%@",
                                              p as NSString, r.mtdUSD,
                                              r.periodStart.map { "  (\($0))" } ?? ""),
                                       ink(r.mtdUSD), phMono(11, .regular)))
@@ -508,21 +508,30 @@ final class CostPanel: NSObject {
                                       inkWarn, phMono(11, .regular)))
                 }
             }
-            while lines.count < 5 { lines.append(attr("│", inkFrame, phMono(11, .regular))) }
+            // deterministic: exactly 7 rows (statLines.count) — index writes
+            // below REQUIRE count 6 beforehand; the old pad-to-5-then-[5]
+            // was an out-of-bounds crash on every failed poll
+            while lines.count < 6 {
+                lines.append(attr("│", inkFrame, phMono(11, .regular)))
+            }
             if let agg = aggregated() {
                 let proj = projectedUSD(agg.mtdUSD)
-                lines[5] = attr(String(format: "│ MTD    $%.2f", agg.mtdUSD), inkFrame, phMono(11, .regular))
-                lines[6] = attr(String(format: "│ proj   $%.2f by period end", proj),
-                                ink(proj), phMono(11, .regular))
+                lines[5] = attr(String(format: "│ MTD $%.2f · proj $%.2f by period end",
+                                       agg.mtdUSD, proj),
+                                ink(max(agg.mtdUSD, proj)), phMono(11, .regular))
+            } else {
+                lines[5] = attr("│ waiting for first good read…",
+                                inkFrame, phMono(11, .regular))
             }
             let mtd = aggregated()?.mtdUSD ?? 0
             let verdict: (String, NSColor) =
                 mtd >= dangerOver ? ("STATUS: BURN ███ OVER BUDGET", inkCrit)
                 : mtd >= warnOver ? ("STATUS: ELEVATED ░ watch spend", inkWarn)
                 : ("STATUS: WITHIN RANGE", inkOK)
-            if lines.count > 7 { lines[7] = attr("└─ " + verdict.0, verdict.1, phMono(11, .regular)) }
-            else { lines.append(attr("└─ " + verdict.0, verdict.1, phMono(11, .regular))) }
+            lines.append(attr("└─ " + verdict.0, verdict.1, phMono(11, .regular)))
         }
+        assert(lines.count == statLines.count,
+               "cost sheet rows (\(lines.count)) != menu slots (\(statLines.count))")
         for (i, a) in lines.enumerated() where i < statLines.count {
             statLines[i].attributedTitle = a
         }

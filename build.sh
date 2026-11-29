@@ -8,7 +8,10 @@ BUILD=build
 mkdir -p "$BUILD/$APP.app/Contents/MacOS"
 
 # sources (single translation unit set — globals live in Theme.swift only)
-swiftc -O \
+# -target pins the deployment target: without it the toolchain stamps
+# minos = host OS into the Mach-O, which LaunchServices enforces over
+# Info.plist's LSMinimumSystemVersion and rejects the app on older hosts
+swiftc -O -target arm64-apple-macos12.0 \
   Sources/Theme.swift \
   Sources/VitalsSettings.swift \
   Sources/DiskMonitor.swift \
@@ -70,7 +73,7 @@ mkdir -p "$BUILD/$STARTER.app/Contents/MacOS" "$BUILD/starter-src"
 cp Sources/Theme.swift "$BUILD/starter-src/Theme.swift"
 cp Sources/VitalsSettings.swift "$BUILD/starter-src/VitalsSettings.swift"
 cp Sources/starter.swift "$BUILD/starter-src/main.swift"   # top-level code needs the name
-swiftc -O \
+swiftc -O -target arm64-apple-macos12.0 \
   "$BUILD/starter-src/Theme.swift" \
   "$BUILD/starter-src/VitalsSettings.swift" \
   "$BUILD/starter-src/main.swift" \
