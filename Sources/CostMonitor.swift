@@ -22,7 +22,6 @@ struct RailwayCostConfig: Codable { let apiToken: String; let workspaceId: Strin
 struct AWSCostConfig: Codable {
     let accessKeyId: String
     let secretAccessKey: String
-    var region: String?                 // SIGN-in region for the caller; CE endpoint per below
 }
 
 struct CostsConfig: Codable {
@@ -127,7 +126,10 @@ func monthBounds(now: Date = Date()) -> (monthStart: String, nextMonthStart: Str
     let nxt = cal.date(byAdding: .month, value: 1, to: s)!
     let prv = cal.date(byAdding: .month, value: -1, to: s)!
     let df = { (d: Date) -> String in
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
+        // local time: Cost Explorer dates are calendar dates, and the user's
+        // "this month" is a local-calendar month (UTC formatting shifted the
+        // window a day early in UTC+ timezones)
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         return f.string(from: d)
     }
     return (df(s), df(nxt), df(prv))

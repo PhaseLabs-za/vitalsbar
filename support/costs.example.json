@@ -6,7 +6,6 @@
     "apiToken": "PASTE-RAILWAY-TOKEN (account settings → API tokens; team token = whole workspace)"
   },
   "aws": {
-    "region": "us-east-1",
     "accessKeyId": "PASTE-AWS-ACCESS-KEY (IAM user with ce:GetCostAndUsage)",
     "secretAccessKey": "PASTE-AWS-SECRET-KEY"
   }
