@@ -15,7 +15,7 @@ final class DiskPanel: NSObject, NSMenuDelegate {
 
     // sweep scan state
     let sweepScript = NSHomeDirectory() + "/Library/Application Support/VitalsBar/cleansweep.sh"
-    var sweepCache: [(num: Int, line: String)] = []
+    var sweepCache: [(name: String, line: String)] = []
     var sweepScanning = false
     var sweepScannedAt: Date? = nil
     weak var sweepSubmenu: NSMenu?
@@ -227,20 +227,18 @@ final class DiskPanel: NSObject, NSMenuDelegate {
                 .replacingOccurrences(of: "\u{1b}[2m", with: "")
                 .replacingOccurrences(of: "\u{1b}[0m", with: "")
 
-            var found: [(Int, String)] = []
+            var found: [(name: String, line: String)] = []
             for raw in out.split(separator: "\n") {
                 let line = raw.trimmingCharacters(in: .whitespaces)
                 guard line.hasPrefix("["), let bracketEnd = line.firstIndex(of: "]") else { continue }
-                let numStr = line[line.index(after: line.startIndex)..<bracketEnd]
-                    .trimmingCharacters(in: CharacterSet(charactersIn: " "))
-                guard let num = Int(numStr) else { continue }
-                found.append((num, line))
+                guard let name = parseSweepZoneName(line, after: bracketEnd) else { continue }
+                found.append((name, line))
             }
             self.finishSweep(found)
         }
     }
 
-    func finishSweep(_ results: [(num: Int, line: String)]) {
+    func finishSweep(_ results: [(name: String, line: String)]) {
         // ALL sweep-state mutation is main-confined (callers may arrive on the
         // scan queue or the Process-error path); menuWillOpen/purgeCategory
         // read these fields on main.
@@ -269,16 +267,31 @@ final class DiskPanel: NSObject, NSMenuDelegate {
         for entry in sweepCache {
             let it = NSMenuItem(title: entry.line, action: #selector(purgeCategory(_:)), keyEquivalent: "")
             it.target = self
-            it.representedObject = entry.num
+            it.representedObject = entry.name
             it.attributedTitle = attr(entry.line, inkOK, phMono(10.5, .regular))
             sub.addItem(it)
         }
         sweepParent?.submenu = sub
     }
 
+    /// Zone identity is the category NAME, never the scan's positional number:
+    /// `--clean-name` re-collects categories, and conditional zones (brew,
+    /// iOS DeviceSupport) shift the numbering between scan and click.
+    /// Line shape (ANSI already stripped): `[ N] name<pad> size (count items)`.
+    func parseSweepZoneName(_ line: String, after bracketEnd: String.Index) -> String? {
+        var rest = line[line.index(after: bracketEnd)...]
+            .trimmingCharacters(in: .whitespaces)
+        // strip the known tail: " 12.3 GiB  (4 items)"
+        guard let range = rest.range(of: #"\s[0-9.]+ (B|KiB|MiB|GiB|TiB)\s+\([0-9]+ items\)$"#,
+                                     options: .regularExpression) else { return nil }
+        rest = rest[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? nil : rest
+    }
+
     @objc func purgeCategory(_ sender: NSMenuItem) {
-        guard let n = sender.representedObject as? Int else { return }
-        runInTerminal("'\(sweepScript)' --clean \(n); echo '[vitalsbar] purge done — ✓'; read -p '⏎ close' _")
+        guard let name = sender.representedObject as? String else { return }
+        let quoted = name.replacingOccurrences(of: "'", with: "'\\''")
+        runInTerminal("'\(sweepScript)' --clean-name '\(quoted)'; echo '[vitalsbar] purge done — ✓'; read 'x?⏎ close' _")
         sweepCache.removeAll(); sweepScannedAt = nil
     }
 

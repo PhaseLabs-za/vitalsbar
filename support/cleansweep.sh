@@ -6,6 +6,10 @@
 #    ./cleansweep.sh            interactive menu (scan, then pick what to clean)
 #    ./cleansweep.sh --scan     just scan and report sizes
 #    ./cleansweep.sh --clean N  clean category N non-interactively
+#    ./cleansweep.sh --clean-name NAME
+#                               clean the category whose NAME matches exactly
+#                               (name-based: safe even when the category list
+#                               has shifted since the caller's scan)
 #
 #  Every delete is logged to:  ~/Library/Logs/diskpeek/cleanup.log
 # =============================================================================
@@ -143,6 +147,23 @@ case "$MODE" in
     collect_cats >/dev/null 2>&1
     scan >/dev/null 2>&1
     clean_cat "${2:?category number required}"
+    ;;
+  --clean-name)
+    # index-free purge: match by exact category name, never by position —
+    # conditional categories (brew, iOS DeviceSupport) shift numbers between
+    # the caller's scan and this run
+    collect_cats >/dev/null 2>&1
+    target="${2:?zone name required}"
+    idx=-1
+    for ((i=0;i<CAT_COUNT;i++)); do
+      [ "${CAT_NAMES[$i]}" = "$target" ] && { idx=$i; break; }
+    done
+    if [ "$idx" -ge 0 ]; then
+      clean_cat $((idx+1))
+    else
+      echo " No such zone: $target (list may have changed — rescan)"
+      exit 1
+    fi
     ;;
   *)
     while true; do
