@@ -17,6 +17,7 @@ swiftc -O -target arm64-apple-macos12.0 \
   Sources/DiskMonitor.swift \
   Sources/NetMonitor.swift \
   Sources/CreditMonitor.swift \
+  Sources/UsageLedger.swift \
   Sources/BatteryMonitor.swift \
   Sources/MemoryMonitor.swift \
   Sources/CostMonitor.swift \

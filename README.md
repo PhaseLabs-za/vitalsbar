@@ -22,7 +22,7 @@ the same language: monospaced, box-drawn, and honest about what it knows.
 
 ```
  ┌ disk ────────────────────────┐  ┌ net ────────────────────────┐  ┌ credits ────────┐
- │ [█████░░░░░] 213.4G_         │  │ ▼ 512K/s ▲ 128K/s ▏▁▃▅█_    │  │ ❖ $38.25 ▏███_  │
+ │ [█████░░░░░] 213.4G_         │  │ ▼ 512K/s ▲ 128K/s ▏▁▃▅█_    │  │ ❖ $38.25 ▸3d ▏█ │
  │  status sheet + sweeper      │  │  sparklines + session rx/tx │  │  balance sheet  │
  └──────────────────────────────┘  └─────────────────────────────┘  └─────────────────┘
  ┌ power ───────────────────────┐  ┌ memory ────────────────────────┐
@@ -33,7 +33,7 @@ the same language: monospaced, box-drawn, and honest about what it knows.
  compact mode — all five organs in a single item, ▏-separated,
  the trailing cursor inked by the worst organ's status:
 
- [██░]213.4G ▏ ▼512K/s ▲128K/s ▏ ❖$16 ▏ ▮75%⚡ ▏ ▥████░8.6G_
+ [██░]213.4G ▏ ▼512K/s ▲128K/s ▏ ❖$16▸9h ▏ ▮75%⚡ ▏ ▥████░8.6G_
 ```
 
 ## Origin
@@ -81,7 +81,7 @@ its menu. All items share one 1 Hz clock; cursor `_` blinks in phase.
 |---|---|---|
 | **Disk** `[█████░░░░░]213.4G_` | free-space gauge | used/total, % free, purgeable, verdict; **SWEEP TARGETS** submenu → one-click cache purges (via `cleansweep.sh`), full sweep, cleanup log |
 | **Net** `▼512K/s ▲128K/s ▏▁▃▅█_` | down/up rates + 60 s sparkline | rates, peaks, session totals Σ, per-interface boot counters, status (NOMINAL / HEAVY ██ / SATURATED ▉▉▉), `> copy_rates_json` |
-| **Credits** `❖ $16.11 ▏████░░░░_` | LLM API credit balance | per-provider balance/used, trend sparkline, verdict; `> refresh_now` ⌘R, `> open_credits.json` ⌘O |
+| **Credits** `❖ $16.11 ▸11h ▏████░░░░_` | LLM API credit balance + projected runway | per-provider balance/used, burn $/hr, dry ETA, confidence, trend sparkline, verdict; `> refresh_now` ⌘R, `> open_credits.json` ⌘O, `> copy_usage_json` ⌘U, `> reset_usage_ledger` |
 | **Power** `[▮▮▮▮▮▮▯▯▯▯]75%⚡_` | charge gauge + bolt | source (AC/battery/charging), time remaining, thresholds, `> open_battery_settings` ⌘B |
 | **Memory** `▥ [█████░░░░]8.6G ▏Δ5.4G_` | used gauge + swap | installed physical, used, available, swap, verdict (NOMINAL / STRAINED ░ / PRESSURE ███), `> open_activity_monitor` ⌘M |
 | **Cost** `Σ$47.21_` | month-to-date cloud spend | per-provider MTD (Railway, AWS), projection to period end, verdict; `> refresh_now` ⌘R, `> open_costs.json` ⌘O |
@@ -89,9 +89,9 @@ its menu. All items share one 1 Hz clock; cursor `_` blinks in phase.
 ### Color & redundancy
 
 Ink is semantic — green `inkOK`, amber `inkWarn`, red `inkCrit` — with every
-threshold judged per-organ (disk < 25 GB / < 10 GB; credits < $10 / < $3;
-battery < 25% / < 10%; memory by swap growth ≥ 4 GB / ≥ 8 GB; cost > $150 /
-> $300 MTD). Color never carries state alone: every verdict also has glyph
+threshold judged per-organ (disk < 25 GB / < 10 GB; credits < $10 / < $3 or
+under 72 h / 12 h of runway; battery < 25% / < 10%; memory by swap growth
+≥ 4 GB / ≥ 8 GB; cost > $150 / > $300 MTD). Color never carries state alone: every verdict also has glyph
 texture (█░ ▮▯), literal text ("NOMINAL" / "HEAVY ██" / "LOW ███ TOP UP
 SOON"), and motion — critical values pulse bright/deep on the shared clock.
 
@@ -110,8 +110,7 @@ deployed by `build.sh`):
   "dangerOverMTDUSD": 300,
   "railway": { "apiToken": "…account (rlwy_acct_) or workspace (rlwy_wksp_) token from Account → API Tokens…",
                "workspaceId": "optional — set to skip auto-discovery" },
-  "aws": { "region": "us-east-1",
-           "accessKeyId": "…IAM key with ce:GetCostAndUsage…",
+  "aws": { "accessKeyId": "…IAM key with ce:GetCostAndUsage…",
            "secretAccessKey": "…" }
 }
 ```
@@ -176,8 +175,8 @@ VitalsBar alive and revivable:
 
 ### Credits setup
 
-Configure an API key (OpenRouter supported today — more providers slot into
-the same switch):
+Configure an API key per provider (OpenRouter and Ollama Cloud; more
+providers slot into the same switch):
 
 ```bash
 $EDITOR "~/Library/Application Support/VitalsBar/credits.json"
@@ -188,12 +187,65 @@ $EDITOR "~/Library/Application Support/VitalsBar/credits.json"
   "pollSeconds": 300,
   "warnBelowUSD": 10,
   "dangerBelowUSD": 3,
-  "providers": [{ "name": "openrouter", "apiKey": "sk-or-v1-…" }]
+  "providers": [
+    { "name": "openrouter", "apiKey": "sk-or-v1-…" },
+    { "name": "ollama",     "apiKey": "…key from ollama.com/settings/keys…",
+      "warnBelowUSD": 20, "dangerBelowUSD": 8,
+      "runwayWarnHours": 168, "runwayDangerHours": 36 }
+  ]
 }
 ```
 
-Then `> refresh_now` from the credits menu. Failed polls keep the last good
-balance and surface the error inline in the sheet.
+`warnBelowUSD` / `dangerBelowUSD` also work per provider: a row's own values
+win, unset rows fall back to the top-level pair, and unset top-level values
+fall back to 10 / 3. The Ollama row shows spendable included + purchased
+credit from `ollama.com/api/balance`. Then `> refresh_now` from the credits
+menu. Failed polls keep the last good balance and surface the error inline
+in the sheet.
+
+### Usage tracking & runway
+
+![The credits sheet: per-provider burn, today's spend, sample confidence, and a dry-by runway under a BURNING verdict](docs/credits-usage.png)
+
+Each usage block reads top to bottom: burn per hour, spend since midnight,
+and how many polls stand behind the rate (`FIRM` once a 6 h window is
+covered, `COARSE` on the 24 h window alone), then the projected dry-by time
+with hours left and the window used. The sheet's worst provider sets the
+verdict and the bar item; `LEARNING` and `IDLE` replace the numbers rather
+than guess at them.
+
+A balance alone never answers "how long have I got", so the credits organ
+also tracks how fast it is being spent and projects a runway. Neither
+provider can do that for you — OpenRouter's `credits` endpoint gives lifetime
+usage but no rate, and Ollama's balance gives no history at all — so the
+organ builds the series itself:
+
+- every successful poll appends one sample to
+  `~/Library/Application Support/VitalsBar/usage-ledger.json` (mode 600,
+  numbers only, 72 h retention)
+- the rate is measured over two trailing windows — 6 h dominant, 24 h
+  steadying (`burnWindowHours`, default 6) — against a counter that only
+  ever rises, so **a top-up never reads as negative burn**; a top-up is
+  counted and labelled (↑) instead
+- runway = remaining ÷ burn, shown in the sheet as a dry-by timestamp with
+  the burn, today's spend and the sample count, and on the bar as `▸27h`
+  once the burn reaches the warn line (menu-bar estate is scarce — a calm
+  runway stays in the sheet)
+- with fewer than 3 polls or under 20 min of history the sheet says
+  `LEARNING` rather than inventing a number, and 24 h without spend says
+  `IDLE ▸ no decay`
+- runway escalates ink on its own (`runwayDangerHours` 12 / `runwayWarnHours`
+  72, per-provider overridable), so a fat balance burning fast still reads
+  red — colour never alone: verdict words (`EXHAUSTING ███`, `BURNING ░`,
+  `STEADY ▸`, `IDLE`) and the `▸` glyph carry it too
+- `> copy_usage_json` ⌘U copies the rates; `> reset_usage_ledger` throws the
+  history away and returns to `LEARNING` (do this after a long pause or a
+  plan change, or the first sample after a gap leans on a stale counter)
+
+With two providers configured the bar item names the provider it speaks for
+(`❖op $15.95 ▸27h`) and always speaks for the one closest to trouble —
+lowest runway first. `"trackUsage": false` keeps the balance-only behaviour
+and leaves the ledger untouched.
 
 ### Disk sweeper
 
@@ -213,6 +265,7 @@ over).
 |---|---|
 | `~/Library/Application Support/VitalsBar/settings.json` | display mode (`compact`) |
 | `~/Library/Application Support/VitalsBar/credits.json` | provider API keys (mode 600) |
+| `~/Library/Application Support/VitalsBar/usage-ledger.json` | burn samples + counters, 72 h (mode 600) |
 | `~/Library/Application Support/VitalsBar/cleansweep.sh` | sweeper engine |
 | `~/Library/Logs/diskpeek/cleanup.log` | purge history |
 | `~/Library/LaunchAgents/local.raven.vitalsbar(.starter).plist` | the two agents |
@@ -240,7 +293,8 @@ VitalsBar/
 │   ├── VitalsSettings.swift ← settings store shared by app + starter binaries
 │   ├── DiskMonitor.swift    ← disk vitals (was DiskPeek)
 │   ├── NetMonitor.swift     ← network vitals (was NetPulse)
-│   ├── CreditMonitor.swift  ← LLM API credit balance (OpenRouter today)
+│   ├── CreditMonitor.swift  ← LLM API credit balance + runway (OpenRouter, Ollama)
+│   ├── UsageLedger.swift    ← burn ledger, rate windows, runway estimate
 │   ├── BatteryMonitor.swift ← power vitals (IOKit power sources, IOPSKeys.h)
 │   ├── MemoryMonitor.swift  ← memory pressure (host_statistics64 + swap)
 │   ├── CostMonitor.swift    ← cloud MTD spend (Railway GraphQL + AWS CE/SigV4)
@@ -251,6 +305,7 @@ VitalsBar/
 │   ├── cleansweep.sh        ← sweep script (deployed to Application Support)
 │   ├── credits.example.json ← credits config template
 │   └── costs.example.json   ← cost config template (Railway/AWS keys)
+├── docs/credits-usage.png   ← credits sheet, usage/runway screenshot
 ├── build.sh                 ← swiftc → build/{VitalsBar,Starter}.app + agents
 ├── legacy/                  ← original per-app sources, kept for reference
 └── README.md
@@ -266,6 +321,9 @@ Design rules the codebase holds itself to:
 - **Kernel/API over subprocess.** `sysctl(NET_RT_IFLIST2)` route-table walks,
   `host_statistics64` mach traps, `IOPSCopyPowerSourcesInfo` blobs — no
   `pmset`/`vm_stat` scraping.
+- **A rate needs evidence.** The credits organ reports `LEARNING` below
+  3 samples / 20 min rather than a fabricated runway, and its spend counter
+  only ever rises so a top-up can't read as refunded usage.
 - **Probe wire shapes first.** Parse only what a live probe showed
   (OpenRouter's `total_usage`, `vm_kernel_page_size` = 16384 on Apple Silicon,
   minute-valued IOPS time fields). Field-name assumptions have caused two

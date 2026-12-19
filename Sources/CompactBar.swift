@@ -161,7 +161,7 @@ final class CompactBar: NSObject {
 
     func creditInk(_ c: CreditPanel) -> NSColor {
         guard let b = c.aggregated() else { return inkFrame }
-        return c.statusInk(b.remaining)
+        return c.statusInk(b)
     }
     func creditFragment() -> NSAttributedString? {
         guard let c = credit, VitalsSettingsStore.enabled("credits") else { return nil }
@@ -171,9 +171,25 @@ final class CompactBar: NSObject {
             return t
         }
         let ink = creditInk(c)
-        t.append(attr("❖$", ink))
+        t.append(attr("❖", ink))
+        if c.balances.count > 1 { t.append(attr(String(b.name.prefix(2)), inkFrame)) }
+        t.append(attr("$", ink))
         t.append(attr(String(format: "%.0f", b.remaining), ink))
+        // runway rides along once it is a warning — compact has no room for a
+        // word, so the ▸ glyph and the ink tier carry it
+        if let hours = c.estimates[b.name]?.runwayHours,
+           c.estimates[b.name]?.confidence != .learning,
+           c.dryTier(b.name)?.ink !== inkOK {
+            t.append(attr("▸", inkFrame))
+            t.append(attr(compactRunway(hours), ink))
+        }
         return t
+    }
+
+    func compactRunway(_ hours: Double) -> String {
+        if hours * 60 < 60 { return String(format: "%.0fm", max(hours * 60, 1)) }
+        if hours < 48 { return String(format: "%.0fh", hours) }
+        return String(format: "%.0fd", hours / 24)
     }
 
     func batteryInk(_ b: BatteryPanel) -> NSColor {

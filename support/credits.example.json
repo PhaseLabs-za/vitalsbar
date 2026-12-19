@@ -2,7 +2,16 @@
   "pollSeconds": 300,
   "warnBelowUSD": 10,
   "dangerBelowUSD": 3,
+
+  "trackUsage": true,
+  "burnWindowHours": 6,
+  "runwayWarnHours": 72,
+  "runwayDangerHours": 12,
+
   "providers": [
-    { "name": "openrouter", "apiKey": "sk-or-v1-PASTE-YOUR-KEY" }
+    { "name": "openrouter", "apiKey": "sk-or-v1-PASTE-YOUR-KEY" },
+    { "name": "ollama",     "apiKey": "PASTE-YOUR-KEY",
+      "warnBelowUSD": 20, "dangerBelowUSD": 8,
+      "runwayWarnHours": 168, "runwayDangerHours": 36 }
   ]
 }
